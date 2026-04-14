@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import * as XLSX from 'xlsx';
+import html2canvas from 'html2canvas';
 import { 
   ZoomIn,
   ZoomOut,
@@ -12,7 +13,8 @@ import {
   ChevronDown,
   User,
   Zap,
-  Upload
+  Upload,
+  Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
@@ -40,7 +42,10 @@ export default function App() {
   const [dragPreview, setDragPreview] = useState<{ x: number, y: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<'name' | 'owner' | null>(null);
+  const [isPreparingPrint, setIsPreparingPrint] = useState(false);
+  const [printImageUrl, setPrintImageUrl] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const innerBoardRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Initialize data
@@ -125,7 +130,7 @@ export default function App() {
       const data = XLSX.utils.sheet_to_json(ws);
 
       const newTasks: Task[] = data.map((row: any, index) => {
-        const energyRaw = row['Energie'] || '?';
+        const energyRaw = String(row['Energie'] || '?').trim();
         const validEnergies = ['++', '+', '+/-', '-', '--', '?'];
         const energy = validEnergies.includes(energyRaw) ? energyRaw : '?';
 
@@ -146,8 +151,52 @@ export default function App() {
     reader.readAsBinaryString(file);
   };
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    if (!innerBoardRef.current || instances.length === 0) {
+      window.print();
+      return;
+    }
+
+    setIsPreparingPrint(true);
+
+    try {
+      const originalZoom = zoom;
+      setZoom(1);
+
+      // Give React time to render zoom=1
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      const minX = Math.max(0, Math.min(...instances.map(i => i.x)) - 40);
+      const minY = Math.max(0, Math.min(...instances.map(i => i.y)) - 40);
+      const maxX = Math.max(...instances.map(i => i.x)) + 250; // 192px width + padding
+      const maxY = Math.max(...instances.map(i => i.y)) + 150;
+      const width = maxX - minX;
+      const height = maxY - minY;
+
+      const canvas = await html2canvas(innerBoardRef.current, {
+        x: minX,
+        y: minY,
+        width: width,
+        height: height,
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false
+      });
+
+      setPrintImageUrl(canvas.toDataURL('image/png'));
+      setZoom(originalZoom);
+
+      setTimeout(() => {
+        setIsPreparingPrint(false);
+        window.print();
+      }, 500);
+
+    } catch (error) {
+      console.error("Error generating print image:", error);
+      setIsPreparingPrint(false);
+      window.print(); // Fallback
+    }
   };
 
   const addFunction = () => {
@@ -371,7 +420,16 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden print:bg-white">
+    <>
+      {isPreparingPrint && (
+        <div className="fixed inset-0 z-[200] bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center print:hidden">
+          <Loader2 className="w-12 h-12 text-[#04357B] animate-spin mb-4" />
+          <h2 className="text-xl font-bold text-[#04357B]">Print voorbereiden...</h2>
+          <p className="text-slate-500">Het organogram wordt omgezet naar een afbeelding.</p>
+        </div>
+      )}
+      
+      <div className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden print:hidden">
       {/* Sidebar */}
       <aside className="w-72 bg-white border-r border-slate-200 flex flex-col shadow-sm z-20 print:hidden">
         <div className="p-4 border-b border-slate-100 bg-slate-50/50">
@@ -601,9 +659,10 @@ export default function App() {
           ref={boardRef}
           onDragOver={onDragOver}
           onDrop={onDropOnBoard}
-          className="flex-1 relative overflow-auto p-12 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:24px_24px] print:bg-white print:p-0"
+          className="flex-1 relative overflow-auto p-12 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:24px_24px] print:p-0"
         >
           <div 
+            ref={innerBoardRef}
             style={{ 
               transform: `scale(${zoom})`, 
               transformOrigin: '0 0',
@@ -990,6 +1049,85 @@ export default function App() {
         </AnimatePresence>
       </main>
     </div>
+
+      {/* Print Layout */}
+      <div className="hidden print:block bg-white text-black p-8">
+        {printImageUrl && (
+          <div className="break-after-page">
+            <h1 className="text-3xl font-bold mb-6 text-[#04357B]">Organogram</h1>
+            <img src={printImageUrl} alt="Organogram" className="w-full max-h-[85vh] object-contain" />
+          </div>
+        )}
+
+        <div>
+          <h1 className="text-3xl font-bold mb-6 text-[#04357B]">Bijlage: Taken per Functie</h1>
+          
+          {instances.map(inst => {
+            const funcDef = functions.find(f => f.id === inst.functionId);
+            const instTasks = tasks.filter(t => t.functionId === inst.id);
+            
+            if (instTasks.length === 0) return null;
+
+            return (
+              <div key={inst.id} className="mb-8 break-inside-avoid">
+                <h2 className="text-xl font-bold border-b-2 border-slate-200 pb-2 mb-4">{funcDef?.name || 'Onbekende Functie'}</h2>
+                <table className="w-full text-sm text-left">
+                  <thead>
+                    <tr className="bg-slate-100">
+                      <th className="p-2 font-semibold">Taak</th>
+                      <th className="p-2 font-semibold w-48">Eigenaar</th>
+                      <th className="p-2 font-semibold w-24">Energie</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {instTasks.map(task => (
+                      <tr key={task.id} className="border-b border-slate-100">
+                        <td className="p-2">{task.name}</td>
+                        <td className="p-2">{task.owner}</td>
+                        <td className="p-2">
+                          <span className="px-2 py-1 rounded text-[10px] font-bold" style={{ backgroundColor: ENERGY_COLORS[task.energy] + '20', color: ENERGY_COLORS[task.energy] }}>
+                            {task.energy}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })}
+
+          {/* Unassigned Tasks */}
+          {tasks.filter(t => !t.functionId).length > 0 && (
+            <div className="mb-8 break-inside-avoid">
+              <h2 className="text-xl font-bold border-b-2 border-slate-200 pb-2 mb-4 text-slate-500">Onverdeelde Taken</h2>
+              <table className="w-full text-sm text-left">
+                <thead>
+                  <tr className="bg-slate-100">
+                    <th className="p-2 font-semibold">Taak</th>
+                    <th className="p-2 font-semibold w-48">Eigenaar</th>
+                    <th className="p-2 font-semibold w-24">Energie</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tasks.filter(t => !t.functionId).map(task => (
+                    <tr key={task.id} className="border-b border-slate-100">
+                      <td className="p-2">{task.name}</td>
+                      <td className="p-2">{task.owner}</td>
+                      <td className="p-2">
+                        <span className="px-2 py-1 rounded text-[10px] font-bold" style={{ backgroundColor: ENERGY_COLORS[task.energy] + '20', color: ENERGY_COLORS[task.energy] }}>
+                          {task.energy}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
   );
 }
 
