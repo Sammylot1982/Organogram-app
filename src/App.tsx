@@ -1052,12 +1052,125 @@ export default function App() {
 
       {/* Print Layout */}
       <div className="hidden print:block bg-white text-black p-8">
-        {printImageUrl && (
-          <div className="break-after-page">
-            <h1 className="text-3xl font-bold mb-6 text-[#04357B]">Organogram</h1>
-            <img src={printImageUrl} alt="Organogram" className="w-full max-h-[85vh] object-contain" />
-          </div>
-        )}
+        {instances.length > 0 && (() => {
+          const minX = Math.min(...instances.map(i => i.x)) - 40;
+          const minY = Math.min(...instances.map(i => i.y)) - 40;
+          const maxX = Math.max(...instances.map(i => i.x)) + 250;
+          const maxY = Math.max(...instances.map(i => i.y)) + 150;
+          const printWidth = Math.max(maxX - minX, 1);
+          const printHeight = Math.max(maxY - minY, 1);
+          const scaleX = 700 / printWidth;
+          const scaleY = 950 / printHeight;
+          const printScale = Math.min(scaleX, scaleY, 1);
+
+          return (
+            <div className="break-after-page">
+              <h1 className="text-3xl font-bold mb-6 text-[#04357B]">Organogram</h1>
+              <div 
+                className="relative overflow-hidden"
+                style={{ 
+                  width: '100%', 
+                  height: `${printHeight * printScale}px`,
+                }}
+              >
+                <div 
+                  style={{ 
+                    position: 'absolute',
+                    transform: `scale(${printScale})`, 
+                    transformOrigin: '0 0',
+                    left: 0,
+                    top: 0,
+                    width: printWidth,
+                    height: printHeight
+                  }}
+                >
+                  <div style={{ position: 'absolute', left: -minX, top: -minY, width: '100%', height: '100%' }}>
+                    {/* SVG Lines */}
+                    <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
+                      {Array.from(new Set(instances.filter(inst => inst.parentId).map(inst => inst.parentId))).map(parentId => {
+                        const parent = instances.find(i => i.id === parentId);
+                        if (!parent) return null;
+                        const children = instances.filter(i => i.parentId === parentId);
+                        if (children.length === 0) return null;
+
+                        const startX = parent.x + 100; 
+                        const startY = parent.y + 110; 
+
+                        const minYChild = Math.min(...children.map(c => c.y));
+                        const midY = startY + (minYChild - startY) / 2;
+
+                        const childCenters = children.map(c => c.x + 100);
+                        const bridgeMinX = Math.min(startX, ...childCenters);
+                        const bridgeMaxX = Math.max(startX, ...childCenters);
+
+                        return (
+                          <g key={`print-tree-${parentId}`}>
+                            <line 
+                              x1={startX} y1={startY} 
+                              x2={startX} y2={midY} 
+                              stroke="#04357B" strokeWidth="2" 
+                              className="opacity-60"
+                            />
+                            <line 
+                              x1={bridgeMinX} y1={midY} 
+                              x2={bridgeMaxX} y2={midY} 
+                              stroke="#04357B" strokeWidth="2" 
+                              className="opacity-60"
+                            />
+                            {children.map(child => {
+                              const endX = child.x + 100;
+                              const endY = child.y;
+                              return (
+                                <g key={`print-child-${child.id}`}>
+                                  <line 
+                                    x1={endX} y1={midY} 
+                                    x2={endX} y2={endY} 
+                                    stroke="#04357B" strokeWidth="2" 
+                                    className="opacity-60"
+                                  />
+                                  <path 
+                                    d={`M ${endX - 5} ${endY - 8} L ${endX} ${endY} L ${endX + 5} ${endY - 8}`}
+                                    stroke="#04357B"
+                                    strokeWidth="2"
+                                    fill="none"
+                                    className="opacity-60"
+                                  />
+                                </g>
+                              );
+                            })}
+                          </g>
+                        );
+                      })}
+                    </svg>
+
+                    {/* Instances */}
+                    {instances.map(inst => {
+                      const funcDef = functions.find(f => f.id === inst.functionId);
+                      if (!funcDef) return null;
+
+                      return (
+                        <div
+                          key={`print-${inst.id}`}
+                          style={{ left: inst.x, top: inst.y, width: '200px' }}
+                          className="absolute bg-white rounded-xl shadow-sm border border-slate-300 flex flex-col overflow-hidden"
+                        >
+                          <div className="bg-[#04357B] p-3 text-white flex justify-between items-start">
+                            <div className="font-bold text-sm leading-tight pr-4">{funcDef.name}</div>
+                          </div>
+                          <div className="p-3 flex items-center justify-between bg-white">
+                            <div className="bg-slate-100 px-2 py-1 rounded text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                              {tasks.filter(t => t.functionId === inst.id).length} taken
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         <div>
           <h1 className="text-3xl font-bold mb-6 text-[#04357B]">Bijlage: Taken per Functie</h1>
